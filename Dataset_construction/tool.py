@@ -159,6 +159,7 @@ def save_to_csv(filename,matrix):
         writer.writerows(matrix)
 
     print(f"Matrix saved to {filename_}")
+    return filename_
 
 def save_to_csv_Power(filename,matrix):
     current_time = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
@@ -176,6 +177,21 @@ def calculate_degree(G):
     return dict(G.degree())
 
 def merge_csv_files(input_dir='.', output_file='merged.csv'):
+    """
+    合并指定目录下的所有CSV文件为一个单独的CSV文件。
+
+    该函数会读取输入目录中所有以 .csv 结尾的文件（排除输出文件本身），
+    以第一个文件的列名为基准，将后续文件的数据追加合并。
+    所有数据均作为字符串类型读取，以避免数据类型冲突。
+
+    参数:
+        input_dir (str): 包含待合并CSV文件的目录路径，默认为当前目录。
+        output_file (str): 合并后输出的文件名，默认为 'merged.csv'。
+
+    返回值:
+        None: 该函数直接保存文件并打印状态信息，无显式返回值。
+    """
+    # 获取目录下所有CSV文件，并排除输出文件本身
     csv_files = [
         f for f in os.listdir(input_dir)
         if f.endswith('.csv') and f != output_file
@@ -185,6 +201,7 @@ def merge_csv_files(input_dir='.', output_file='merged.csv'):
         print(f"在目录 {input_dir} 中未找到CSV文件")
         return
 
+    # 对文件列表进行排序，确保合并顺序一致
     csv_files.sort()
     dfs = []
     columns = None
@@ -192,11 +209,13 @@ def merge_csv_files(input_dir='.', output_file='merged.csv'):
     for i, filename in enumerate(csv_files):
         file_path = os.path.join(input_dir, filename)
         try:
+            # 处理第一个文件：读取完整结构并提取列名作为基准
             if i == 0:
                 df = pd.read_csv(file_path, dtype=str)
                 columns = df.columns.tolist()
                 dfs.append(df)
             else:
+                # 处理后续文件：跳过表头，使用第一个文件的列名，确保结构对齐
                 df = pd.read_csv(
                     file_path,
                     header=None,
@@ -213,6 +232,7 @@ def merge_csv_files(input_dir='.', output_file='merged.csv'):
         print("无有效文件可合并")
         return
 
+    # 垂直合并所有DataFrame并保存为CSV文件
     merged_df = pd.concat(dfs, ignore_index=True)
     output_path = os.path.join(input_dir, output_file)
     merged_df.to_csv(output_path, index=False)
@@ -220,19 +240,42 @@ def merge_csv_files(input_dir='.', output_file='merged.csv'):
 
 
 def insert_column_to_csv(input_path, insert_position, new_header, new_value, output_dir=None):
+    """
+    向CSV文件中插入一个新列，支持单文件或整个目录的批量处理。
+
+    参数:
+        input_path (str): 输入CSV文件的路径，或包含多个CSV文件的目录路径。
+        insert_position (int): 新列插入的位置（从1开始计数）。如果小于1，则默认插入到第一列。
+        new_header (str): 新列的列名。
+        new_value: 新列中填充的值。可以是标量值，或与数据行数相同的列表/数组。
+        output_dir (str, optional): 输出目录路径。如果提供，处理后的文件将保存到此目录；
+                                    如果为None，则覆盖原文件。默认为None。
+
+    返回值:
+        None
+    """
+    # 如果输入路径是目录，则批量处理目录下的所有CSV文件
     if os.path.isdir(input_path):
         process_directory(input_path, insert_position, new_header, new_value, output_dir)
         return
 
+    # 读取CSV文件，所有列均作为字符串类型处理以避免类型推断问题
     df = pd.read_csv(input_path, dtype=str)
+    
+    # 计算实际的插入索引（位置从1开始，索引从0开始），并确保索引不小于0
     insert_idx = max(0, insert_position - 1)
+    
+    # 在DataFrame中插入新列
     df.insert(insert_idx, new_header, new_value)
+    
+    # 根据是否指定输出目录，确定最终的文件输出路径
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
         output_path = os.path.join(output_dir, os.path.basename(input_path))
     else:
         output_path = input_path
 
+    # 将修改后的DataFrame保存为CSV文件，不包含行索引
     df.to_csv(output_path, index=False)
     print(f"处理完成：{input_path} -> {output_path}")
 def process_directory(input_dir, insert_pos, header, value, output_dir):
@@ -306,19 +349,37 @@ def calculate_single_node_betweenness(G, v):
 
 
 def add_features(input_path, output_path, replace_zero_node=True):
+    """
+    从CSV文件中读取数据，清洗节点ID，计算新的特征列，并重新排列列顺序后保存结果。
+
+    参数:
+        input_path (str): 输入CSV文件的路径。
+        output_path (str): 输出CSV文件的路径。
+        replace_zero_node (bool): 是否将全为'0'的节点ID替换为NaN。默认为True。
+
+    返回值:
+        None: 该函数直接保存结果到文件，不返回任何值。
+    """
     df = pd.read_csv(input_path, dtype={'node': str})
+    
+    # 如果启用，则将全为'0'的节点ID替换为NaN以处理无效节点
     if replace_zero_node:
         zero_pattern = r'^0+$'
         df['node'] = df['node'].replace(zero_pattern, np.nan, regex=True)
+    
+    # 计算基于PMC和MM*的比率及差值特征
     df['ratio_PMC'] = df['sum_PMC'] / df['degree']
     df['ratio_MM*'] = df['sum_MM*'] / df['degree']
     df['diff_PMC'] = df['degree'] - df['sum_PMC']
     df['diff_MM*'] = df['degree'] - df['sum_MM*']
 
+    # 重新排列列顺序，将新计算的特征列插入到'degree'列之后
     cols = list(df.columns)
     insert_index = cols.index('degree') + 1
     new_cols = cols[:insert_index] + ['ratio_PMC', 'ratio_MM*', 'diff_PMC', 'diff_MM*'] + cols[insert_index:-4]
     df = df[new_cols]
+    
+    # 保存处理后的DataFrame到CSV文件，保留4位小数精度
     df.to_csv(output_path, index=False, float_format='%.4f')
 
 
